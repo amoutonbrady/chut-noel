@@ -96,6 +96,7 @@ export function WishCard(props: WishCardProps) {
     props.claims.some((c) => c.mode === "group"),
   );
   const isReserved = createMemo(() => props.claims.length > 0);
+  const isReceived = () => Boolean(props.item.receivedAt);
 
   const otherClaims = createMemo(() => {
     const mine = myClaimEntry()?.claim.id;
@@ -121,57 +122,70 @@ export function WishCard(props: WishCardProps) {
 
   // My own solo reservation without notes: the status line already says it all
   const showClaimInfo = () =>
-    !props.owner &&
-    isReserved() &&
-    !(myClaimEntry() && !isGroup() && notesFromGuests().length === 0);
+    isReceived()
+      ? isReserved()
+      : !props.owner &&
+        isReserved() &&
+        !(myClaimEntry() && !isGroup() && notesFromGuests().length === 0);
 
   const statusIndicator = () => (
     <Show
-      when={myClaimEntry()}
+      when={!isReceived()}
       fallback={
-        <Show
-          when={isGroup()}
-          fallback={
-            <Show
-              when={isReserved()}
-              fallback={
-                <span class="inline-flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap text-ok-foreground">
-                  <CircleDotIcon size={14} />
-                  <span>Disponible</span>
-                </span>
-              }
-            >
-              <span class="inline-flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap text-ink-muted">
-                <LockIcon size={14} />
-                <span>Déjà réservé</span>
-              </span>
-            </Show>
-          }
-        >
-          <span class="inline-flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap text-group-soft-foreground">
-            <UsersIcon size={14} />
-            <span>
-              Cadeau groupé · <span class="tabular-nums">{props.claims.length}</span>
-            </span>
-          </span>
-        </Show>
+        <span class="inline-flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap text-ink-muted">
+          <CheckIcon size={14} />
+          <span>{props.owner ? "Reçu" : "Déjà offert"}</span>
+        </span>
       }
     >
-      <span class="inline-flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap text-accent-soft-foreground">
-        <CheckIcon
-          size={14}
-          class={props.justReserved ? "check-draw" : undefined}
-        />
-        <span>{isGroup() ? "Tu participes" : "Réservé par toi"}</span>
-      </span>
+      <Show
+        when={myClaimEntry()}
+        fallback={
+          <Show
+            when={isGroup()}
+            fallback={
+              <Show
+                when={isReserved()}
+                fallback={
+                  <span class="inline-flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap text-ok-foreground">
+                    <CircleDotIcon size={14} />
+                    <span>Disponible</span>
+                  </span>
+                }
+              >
+                <span class="inline-flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap text-ink-muted">
+                  <LockIcon size={14} />
+                  <span>Déjà réservé</span>
+                </span>
+              </Show>
+            }
+          >
+            <span class="inline-flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap text-group-soft-foreground">
+              <UsersIcon size={14} />
+              <span>
+                Cadeau groupé · <span class="tabular-nums">{props.claims.length}</span>
+              </span>
+            </span>
+          </Show>
+        }
+      >
+        <span class="inline-flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap text-accent-soft-foreground">
+          <CheckIcon
+            size={14}
+            class={props.justReserved ? "check-draw" : undefined}
+          />
+          <span>{isGroup() ? "Tu participes" : "Réservé par toi"}</span>
+        </span>
+      </Show>
     </Show>
   );
 
   const isList = () => props.layout === "list";
-  const isMine = () => !props.owner && Boolean(myClaimEntry());
-  const isGroupOnly = () => !props.owner && isGroup() && !myClaimEntry();
+  const isMine = () => !props.owner && !isReceived() && Boolean(myClaimEntry());
+  const isGroupOnly = () =>
+    !props.owner && !isReceived() && isGroup() && !myClaimEntry();
   const isTakenByOther = () =>
-    !props.owner && isReserved() && !isGroup() && !myClaimEntry();
+    isReceived() || (!props.owner && isReserved() && !isGroup() && !myClaimEntry());
 
   // Valid CSS <custom-ident> per item so Grid/List & filter View Transitions morph cleanly
   const vtName = () => `wish-${props.item.id.replace(/[^a-zA-Z0-9_-]/g, "")}`;
@@ -295,10 +309,10 @@ export function WishCard(props: WishCardProps) {
           { "flex-1 pt-4 px-5 pb-3.5": !isList() },
         ]}
       >
-        <Show when={!props.owner || domain()}>
+        <Show when={!props.owner || isReceived() || domain()}>
           <div class="flex items-center flex-nowrap gap-2 min-w-0 text-sm text-ink-muted">
-            <Show when={!props.owner}>{statusIndicator()}</Show>
-            <Show when={!props.owner && domain()}>
+            <Show when={!props.owner || isReceived()}>{statusIndicator()}</Show>
+            <Show when={(!props.owner || isReceived()) && domain()}>
               <span class="shrink-0 opacity-45" aria-hidden="true">·</span>
             </Show>
             <Show when={domain()}>
@@ -360,7 +374,13 @@ export function WishCard(props: WishCardProps) {
             ]}
           >
             <p class="m-0 text-sm text-ink-muted">
-              {isGroup() ? "Participent\u00A0: " : "Réservé par "}
+              {isReceived()
+                ? isGroup()
+                  ? "Offert à plusieurs par "
+                  : "Offert par "
+                : isGroup()
+                  ? "Participent\u00A0: "
+                  : "Réservé par "}
               <strong class="text-ink font-semibold">{participantsLabel()}</strong>
             </p>
             <Show when={notesFromGuests().length > 0}>
@@ -386,7 +406,7 @@ export function WishCard(props: WishCardProps) {
         </Show>
       </div>
 
-      <Show when={props.item.priceHint || !props.owner}>
+      <Show when={props.item.priceHint || (!props.owner && !isReceived())}>
         <div
           class={[
             "flex items-center justify-between gap-2.5",
@@ -403,7 +423,7 @@ export function WishCard(props: WishCardProps) {
             )}
           </Show>
 
-          <Show when={!props.owner}>
+          <Show when={!props.owner && !isReceived()}>
             <div
               class={[
                 "flex items-center justify-end flex-wrap gap-2 ms-auto",

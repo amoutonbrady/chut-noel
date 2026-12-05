@@ -138,6 +138,7 @@ const finePointer = () =>
   typeof window !== "undefined" && window.matchMedia("(pointer: fine)").matches;
 
 const guestLabel = (claim: PublicClaim) => claim.guestName?.trim() || "Un proche";
+const noop = () => {};
 
 interface WishlistContentProps {
   data: WishlistPublicResponse;
@@ -185,7 +186,14 @@ function WishlistContent(props: WishlistContentProps) {
   const msgInputId = createUniqueId();
   const modeName = createUniqueId();
 
-  const items = createMemo(() => props.data.items);
+  const items = createMemo(() =>
+    props.data.items.filter((item) => !item.receivedAt),
+  );
+  const receivedItems = createMemo(() =>
+    props.data.items
+      .filter((item) => Boolean(item.receivedAt))
+      .toSorted((a, b) => (b.receivedAt ?? "").localeCompare(a.receivedAt ?? "")),
+  );
   const claimsByItem = createMemo(() => props.data.claimsByItem);
 
   const totalReservedCount = createMemo(
@@ -556,6 +564,38 @@ function WishlistContent(props: WishlistContentProps) {
         </ul>
       </Show>
 
+      <Show when={receivedItems().length > 0}>
+        <section class="mt-10" aria-labelledby="past-gifts-heading">
+          <h2
+            id="past-gifts-heading"
+            class="flex items-baseline gap-2 m-0 mb-4 font-display text-heading font-semibold tracking-tight text-ink"
+          >
+            <span>Cadeaux déjà offerts</span>
+            <span class="font-sans text-body font-medium text-ink-muted tabular-nums">
+              ({receivedItems().length})
+            </span>
+          </h2>
+          <ul
+            class="list-none m-0 p-0 flex flex-col divide-y divide-line-subtle bg-card rounded-md shadow-card overflow-hidden contrast-more:border contrast-more:border-line-strong forced-colors:border forced-colors:border-canvas-text"
+            aria-label="Cadeaux déjà offerts"
+          >
+            <For each={receivedItems()} keyed={(item) => item.id}>
+              {(item) => (
+                <WishCard
+                  item={item()}
+                  layout="list"
+                  claims={claimsByItem()[item().id] ?? []}
+                  myTokens={myTokens().filter((t) => t.itemId === item().id)}
+                  onReserve={noop}
+                  onCancelMine={noop}
+                  onRequestRelease={noop}
+                />
+              )}
+            </For>
+          </ul>
+        </section>
+      </Show>
+
       {/* Reserve / Participate dialog */}
       <ModalDialog
         open={reserveOpen()}
@@ -836,12 +876,18 @@ function WishlistLoader() {
   );
 }
 
-const noop = () => {};
-
-/** Alexandre's view: items only, read through the admin API which never touches claims. */
+/** Alexandre's view: active items without spoilers, plus received gifts with revealed buyers. */
 function OwnerLoader(props: { token: string }) {
   const router = useContext(RouterContext);
   const dataMemo = createMemo(() => fetchAdminItems(props.token));
+  const activeItems = createMemo(() =>
+    dataMemo().items.filter((item) => !item.receivedAt),
+  );
+  const receivedItems = createMemo(() =>
+    dataMemo()
+      .items.filter((item) => Boolean(item.receivedAt))
+      .toSorted((a, b) => (b.receivedAt ?? "").localeCompare(a.receivedAt ?? "")),
+  );
 
   return (
     <Errored
@@ -892,7 +938,7 @@ function OwnerLoader(props: { token: string }) {
           </section>
 
           <Show
-            when={dataMemo().items.length > 0}
+            when={activeItems().length > 0}
             fallback={
               <EmptyState
                 reveal
@@ -915,7 +961,7 @@ function OwnerLoader(props: { token: string }) {
               class="list-none m-0 p-0 flex flex-col divide-y divide-line-subtle bg-card rounded-md shadow-card overflow-hidden contrast-more:border contrast-more:border-line-strong forced-colors:border forced-colors:border-canvas-text"
               aria-label="Mes envies"
             >
-              <For each={dataMemo().items} keyed={(item) => item.id}>
+              <For each={activeItems()} keyed={(item) => item.id}>
                 {(item) => (
                   <WishCard
                     item={item()}
@@ -930,6 +976,39 @@ function OwnerLoader(props: { token: string }) {
                 )}
               </For>
             </ul>
+          </Show>
+
+          <Show when={receivedItems().length > 0}>
+            <section class="mt-10" aria-labelledby="owner-received-heading">
+              <h2
+                id="owner-received-heading"
+                class="flex items-baseline gap-2 m-0 mb-4 font-display text-heading font-semibold tracking-tight text-ink"
+              >
+                <span>Cadeaux reçus</span>
+                <span class="font-sans text-body font-medium text-ink-muted tabular-nums">
+                  ({receivedItems().length})
+                </span>
+              </h2>
+              <ul
+                class="list-none m-0 p-0 flex flex-col divide-y divide-line-subtle bg-card rounded-md shadow-card overflow-hidden contrast-more:border contrast-more:border-line-strong forced-colors:border forced-colors:border-canvas-text"
+                aria-label="Cadeaux reçus"
+              >
+                <For each={receivedItems()} keyed={(item) => item.id}>
+                  {(item) => (
+                    <WishCard
+                      item={item()}
+                      owner
+                      layout="list"
+                      claims={dataMemo().revealedClaimsByItem[item().id] ?? []}
+                      myTokens={[]}
+                      onReserve={noop}
+                      onCancelMine={noop}
+                      onRequestRelease={noop}
+                    />
+                  )}
+                </For>
+              </ul>
+            </section>
           </Show>
         </div>
       </Loading>

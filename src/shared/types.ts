@@ -8,6 +8,7 @@ export interface WishItem {
   priceHint?: string;
   siteName?: string;
   note?: string;
+  receivedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -28,6 +29,7 @@ export interface WishlistPublicResponse {
 
 export interface AdminItemsResponse {
   items: WishItem[];
+  revealedClaimsByItem: Record<string, PublicClaim[]>;
 }
 
 export interface CreateItemInput {
@@ -39,7 +41,9 @@ export interface CreateItemInput {
   note?: string;
 }
 
-export type UpdateItemInput = Partial<CreateItemInput>;
+export type UpdateItemInput = Partial<CreateItemInput> & {
+  received?: boolean;
+};
 
 export interface CreateClaimInput {
   itemId: string;

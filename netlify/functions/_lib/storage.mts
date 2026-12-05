@@ -125,7 +125,7 @@ export function getItemsStore(): JsonBlobStore {
 
 /**
  * Isolated store dedicated strictly to guest claims.
- * MUST NEVER be imported or accessed by `admin.mts`.
+ * Admin endpoints may only read claims for items explicitly marked as received.
  */
 export function getClaimsStore(): JsonBlobStore {
   if (claimsStoreOverride) {
@@ -299,6 +299,7 @@ export function cloneSafeItem(item: WishItem): WishItem {
   if (item.priceHint !== undefined) safe.priceHint = item.priceHint;
   if (item.siteName !== undefined) safe.siteName = item.siteName;
   if (item.note !== undefined) safe.note = item.note;
+  if (item.receivedAt !== undefined) safe.receivedAt = item.receivedAt;
   return safe;
 }
 

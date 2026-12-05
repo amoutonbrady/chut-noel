@@ -4,6 +4,7 @@ import type {
   CreateClaimInput,
   CreateClaimResponse,
   CreateItemInput,
+  PublicClaim,
   ScrapedMetadata,
   UpdateItemInput,
   WishItem,
@@ -131,8 +132,8 @@ export function updateAdminItem(
   token: string,
   id: string,
   input: UpdateItemInput,
-): Promise<{ item: WishItem }> {
-  return requestJson<{ item: WishItem }>(
+): Promise<{ item: WishItem; revealedClaims?: PublicClaim[] }> {
+  return requestJson<{ item: WishItem; revealedClaims?: PublicClaim[] }>(
     `/api/admin/items/${encodeURIComponent(id)}`,
     {
       method: "PATCH",

@@ -79,6 +79,11 @@ export default async (req: Request, context: Context): Promise<Response> => {
       return errorResponse("Jeton d'annulation invalide ou manquant.", 403);
     }
 
+    const items = await getStoredItems();
+    if (items.find((item) => item.id === foundItemId)?.receivedAt) {
+      return errorResponse("Ce cadeau a déjà été reçu.", 409);
+    }
+
     const updated = [...claimsMap[foundItemId]];
     updated.splice(foundIndex, 1);
     if (updated.length === 0) {
@@ -115,8 +120,12 @@ export default async (req: Request, context: Context): Promise<Response> => {
   }
 
   const items = await getStoredItems();
-  if (!items.some((item) => item.id === itemId)) {
+  const targetItem = items.find((item) => item.id === itemId);
+  if (!targetItem) {
     return errorResponse("Envie introuvable.", 404);
+  }
+  if (targetItem.receivedAt) {
+    return errorResponse("Ce cadeau a déjà été reçu.", 409);
   }
 
   const claimsMap = await getStoredClaimsMap();

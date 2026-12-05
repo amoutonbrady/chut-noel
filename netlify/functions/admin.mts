@@ -4,6 +4,7 @@ import {
   cloneSafeItem,
   errorResponse,
   generateId,
+  getStoredClaimsMap,
   getStoredItems,
   jsonResponse,
   parseJsonBody,
@@ -12,9 +13,10 @@ import {
   sanitizeOptionalUrl,
   sanitizeText,
   saveStoredItems,
+  toPublicClaimsByItem,
 } from "./_lib/storage.mjs";
 
-// Architectural anti-spoiler guarantee: this module NEVER imports or accesses the claims store.
+// Anti-spoiler guarantee: claims are only ever read and returned for items marked as received.
 
 export const config: Config = {
   path: ["/api/admin/items", "/api/admin/items/:id"],
@@ -103,16 +105,41 @@ export default async (req: Request, context: Context): Promise<Response> => {
       else updated.note = note;
     }
 
+    if ("received" in body) {
+      if (typeof body.received !== "boolean") {
+        return errorResponse("Le champ received doit être un booléen.", 400);
+      }
+      if (body.received) {
+        updated.receivedAt ??= new Date().toISOString();
+      } else {
+        delete updated.receivedAt;
+      }
+    }
+
     updated.updatedAt = new Date().toISOString();
     items[index] = updated;
     await saveStoredItems(items);
+    if (body.received === true && updated.receivedAt) {
+      const rawClaims = await getStoredClaimsMap();
+      const revealedClaims =
+        toPublicClaimsByItem(rawClaims, [updated])[updated.id] ?? [];
+      return jsonResponse({ item: cloneSafeItem(updated), revealedClaims }, 200);
+    }
     return jsonResponse({ item: cloneSafeItem(updated) }, 200);
   }
 
   // /api/admin/items
   if (req.method === "GET") {
     const items = await getStoredItems();
-    const response: AdminItemsResponse = { items: items.map(cloneSafeItem) };
+    const receivedItems = items.filter((item) => Boolean(item.receivedAt));
+    const revealedClaimsByItem =
+      receivedItems.length > 0
+        ? toPublicClaimsByItem(await getStoredClaimsMap(), receivedItems)
+        : {};
+    const response: AdminItemsResponse = {
+      items: items.map(cloneSafeItem),
+      revealedClaimsByItem,
+    };
     return jsonResponse(response, 200);
   }
 

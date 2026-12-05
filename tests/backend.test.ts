@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import type { Context } from "@netlify/functions";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import adminHandler from "../netlify/functions/admin.mts";
@@ -276,14 +275,8 @@ describe("Personal Wishlist Backend", () => {
     });
   });
 
-  describe("Anti-spoiler guarantee", () => {
-    it("admin.mts never imports or accesses the claims store, and deleting an item hides orphan claims", async () => {
-      const adminSource = readFileSync(
-        new URL("../netlify/functions/admin.mts", import.meta.url),
-        "utf-8",
-      );
-      expect(adminSource).not.toMatch(/getClaimsStore|getStoredClaimsMap|saveStoredClaimsMap/);
-
+  describe("Anti-spoiler guarantee & received gifts", () => {
+    it("never reads or leaks claims for unreceived items, and deleting an item hides orphan claims", async () => {
       const itemA = await createItem({ title: "Casque audio" });
       const itemB = await createItem({ title: "Moulin à café" });
 
@@ -299,14 +292,14 @@ describe("Personal Wishlist Backend", () => {
       const readsBefore = claimsStore.getReadCount();
       const writesBefore = claimsStore.getWriteCount();
 
-      // Owner reads, edits, and deletes items — claims store count must NOT change
+      // Owner reads, edits, and deletes unreceived items — claims store count must NOT change
       const adminList = await adminHandler(
         req("https://wish.test/api/admin/items", "GET", { token: "dev" }),
         makeContext(),
       );
-      const adminJson = JSON.stringify(await adminList.json());
-      expect(adminJson).not.toContain("Camille");
-      expect(adminJson).not.toContain("claims");
+      const adminData = (await adminList.json()) as AdminItemsResponse;
+      expect(JSON.stringify(adminData)).not.toContain("Camille");
+      expect(adminData.revealedClaimsByItem).toEqual({});
 
       await adminHandler(
         req(`https://wish.test/api/admin/items/${itemA.id}`, "PATCH", {
@@ -335,6 +328,90 @@ describe("Personal Wishlist Backend", () => {
       expect(publicData.items.map((i) => i.id)).toEqual([itemB.id]);
       expect(publicData.claimsByItem[itemA.id]).toBeUndefined();
       expect(Object.keys(publicData.claimsByItem)).toHaveLength(0);
+    });
+
+    it("reveals buyers only for received items and locks further claims on them", async () => {
+      const receivedItem = await createItem({ title: "Bouilloire" });
+      const secretItem = await createItem({ title: "Tasse céramique" });
+
+      const claimA = (await (
+        await claimsHandler(
+          req("https://wish.test/api/claims", "POST", {
+            body: {
+              itemId: receivedItem.id,
+              mode: "solo",
+              guestName: "Camille",
+              message: "Joyeux Noël !",
+            },
+          }),
+          makeContext(),
+        )
+      ).json()) as CreateClaimResponse;
+
+      await claimsHandler(
+        req("https://wish.test/api/claims", "POST", {
+          body: { itemId: secretItem.id, mode: "solo", guestName: "Léo" },
+        }),
+        makeContext(),
+      );
+
+      // Invalid received payload -> 400
+      const badReceived = await adminHandler(
+        req(`https://wish.test/api/admin/items/${receivedItem.id}`, "PATCH", {
+          token: "dev",
+          body: { received: "yes" },
+        }),
+        makeContext({ id: receivedItem.id }),
+      );
+      expect(badReceived.status).toBe(400);
+
+      // Mark received -> sets receivedAt & reveals only that item's claims without cancelTokenHash
+      const markRes = await adminHandler(
+        req(`https://wish.test/api/admin/items/${receivedItem.id}`, "PATCH", {
+          token: "dev",
+          body: { received: true },
+        }),
+        makeContext({ id: receivedItem.id }),
+      );
+      expect(markRes.status).toBe(200);
+      const markText = await markRes.text();
+      expect(markText).not.toContain("cancelTokenHash");
+      expect(markText).not.toContain("Léo");
+      const markData = JSON.parse(markText) as {
+        item: WishItem;
+        revealedClaims?: { guestName?: string; message?: string }[];
+      };
+      expect(markData.item.receivedAt).toBeTruthy();
+      expect(markData.revealedClaims).toHaveLength(1);
+      expect(markData.revealedClaims?.[0].guestName).toBe("Camille");
+      expect(markData.revealedClaims?.[0].message).toBe("Joyeux Noël !");
+
+      // GET /api/admin/items reveals receivedItem only; secretItem stays hidden
+      const adminList = await adminHandler(
+        req("https://wish.test/api/admin/items", "GET", { token: "dev" }),
+        makeContext(),
+      );
+      const adminData = (await adminList.json()) as AdminItemsResponse;
+      expect(adminData.revealedClaimsByItem[receivedItem.id]).toHaveLength(1);
+      expect(adminData.revealedClaimsByItem[secretItem.id]).toBeUndefined();
+      expect(JSON.stringify(adminData)).not.toContain("Léo");
+
+      // Claims cannot be added or deleted on a received gift
+      const addOnReceived = await claimsHandler(
+        req("https://wish.test/api/claims", "POST", {
+          body: { itemId: receivedItem.id, mode: "group", guestName: "Marie" },
+        }),
+        makeContext(),
+      );
+      expect(addOnReceived.status).toBe(409);
+
+      const delOnReceived = await claimsHandler(
+        req(`https://wish.test/api/claims/${claimA.claim.id}`, "DELETE", {
+          body: { cancelToken: claimA.cancelToken },
+        }),
+        makeContext({ claimId: claimA.claim.id }),
+      );
+      expect(delOnReceived.status).toBe(409);
     });
   });
 

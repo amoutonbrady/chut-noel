@@ -1,4 +1,5 @@
 import {
+  createMemo,
   createSignal,
   createUniqueId,
   For,
@@ -6,7 +7,7 @@ import {
   Show,
   useContext,
 } from "solid-js";
-import type { CreateItemInput, WishItem } from "../shared/types";
+import type { CreateItemInput, PublicClaim, WishItem } from "../shared/types";
 import {
   ApiError,
   clearOwnerToken,
@@ -112,6 +113,9 @@ export function AdminPage() {
 
   const [token, setToken] = createSignal<string | null>(null);
   const [items, setItems] = createSignal<WishItem[]>([]);
+  const [revealedClaimsByItem, setRevealedClaimsByItem] = createSignal<
+    Record<string, PublicClaim[]>
+  >({});
   const [checkingSession, setCheckingSession] = createSignal(
     Boolean(getOwnerToken()),
   );
@@ -140,6 +144,12 @@ export function AdminPage() {
   const [editDraft, setEditDraft] = createSignal<ItemDraft>(emptyDraft());
   const [editBusy, setEditBusy] = createSignal(false);
   const [editError, setEditError] = createSignal<string | null>(null);
+
+  // Receive confirm dialog
+  const [receiveOpen, setReceiveOpen] = createSignal(false);
+  const [receiveTarget, setReceiveTarget] = createSignal<WishItem | null>(null);
+  const [receiveBusy, setReceiveBusy] = createSignal(false);
+  const [receiveError, setReceiveError] = createSignal<string | null>(null);
 
   // Delete confirm dialog
   const [deleteOpen, setDeleteOpen] = createSignal(false);
@@ -172,6 +182,7 @@ export function AdminPage() {
         if (!active) return;
         setToken(saved);
         setItems(res.items);
+        setRevealedClaimsByItem(res.revealedClaimsByItem);
       })
       .catch((err: unknown) => {
         if (!active) return;
@@ -208,6 +219,7 @@ export function AdminPage() {
       setOwnerToken(candidate);
       setToken(candidate);
       setItems(res.items);
+      setRevealedClaimsByItem(res.revealedClaimsByItem);
       setPasswordInput("");
       toast.show("Connecté. Tu peux modifier ta liste.");
     } catch (err) {
@@ -229,6 +241,7 @@ export function AdminPage() {
     clearOwnerToken();
     setToken(null);
     setItems([]);
+    setRevealedClaimsByItem({});
     setPasswordInput("");
     setLoginError(null);
     toast.show("Tu es déconnecté.", "info");
@@ -401,6 +414,57 @@ export function AdminPage() {
     }
   };
 
+  const activeItems = createMemo(() =>
+    items().filter((item) => !item.receivedAt),
+  );
+  const receivedItems = createMemo(() =>
+    items()
+      .filter((item) => Boolean(item.receivedAt))
+      .toSorted((a, b) => (b.receivedAt ?? "").localeCompare(a.receivedAt ?? "")),
+  );
+
+  const handleConfirmReceive = async () => {
+    const currentToken = token();
+    const target = receiveTarget();
+    if (!currentToken || !target || receiveBusy()) return;
+
+    setReceiveBusy(true);
+    setReceiveError(null);
+    try {
+      const { item, revealedClaims } = await updateAdminItem(
+        currentToken,
+        target.id,
+        { received: true },
+      );
+      setItems((prev) => prev.map((it) => (it.id === item.id ? item : it)));
+      const claims = revealedClaims ?? [];
+      setRevealedClaimsByItem((prev) => ({ ...prev, [item.id]: claims }));
+      setReceiveOpen(false);
+      const buyers = claims
+        .map((c) => c.guestName?.trim() || "un proche")
+        .join(", ");
+      toast.show(
+        buyers
+          ? `Cadeau reçu — offert par ${buyers}.`
+          : "Cadeau marqué comme reçu.",
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setReceiveOpen(false);
+        handleLogout();
+        setLoginError("Ta session a expiré. Entre à nouveau ta clé d'accès.");
+        return;
+      }
+      setReceiveError(
+        err instanceof ApiError
+          ? err.message
+          : "Impossible de marquer ce cadeau comme reçu. Réessaie dans un instant.",
+      );
+    } finally {
+      setReceiveBusy(false);
+    }
+  };
+
   const handleConfirmDelete = async () => {
     const currentToken = token();
     const target = deleteTarget();
@@ -514,7 +578,7 @@ export function AdminPage() {
               </h1>
               <p class="mt-2.5 mb-0 text-body text-ink-muted max-w-copy text-pretty">
                 Ajoute, modifie ou retire tes idées. Les réservations de tes
-                proches n'apparaissent jamais ici.
+                proches restent cachées tant que tu ne marques pas un cadeau comme reçu.
               </p>
             </div>
 
@@ -786,12 +850,12 @@ export function AdminPage() {
             >
               <span>Dans ta liste</span>
               <span class="font-sans text-body font-medium text-ink-muted tabular-nums">
-                ({items().length})
+                ({activeItems().length})
               </span>
             </h2>
 
             <Show
-              when={items().length > 0}
+              when={activeItems().length > 0}
               fallback={
                 <EmptyState
                   headingLevel="h3"
@@ -802,7 +866,7 @@ export function AdminPage() {
               }
             >
               <ul class="list-none m-0 p-0 bg-card rounded-md shadow-card overflow-hidden divide-y divide-line-subtle contrast-more:border contrast-more:border-line-strong forced-colors:border forced-colors:border-canvas-text">
-                <For each={items()}>
+                <For each={activeItems()}>
                   {(item) => {
                     const domain = () =>
                       item.siteName || extractDomain(item.url);
@@ -897,6 +961,19 @@ export function AdminPage() {
 
                         <div class="col-span-full sm:col-span-1 flex items-center justify-end gap-1.5 pt-2.5 sm:pt-0 border-t sm:border-t-0 border-line-subtle">
                           <Button
+                            variant="subtle"
+                            size="sm"
+                            aria-label={`Marquer «\u00A0${item.title}\u00A0» comme reçu`}
+                            onClick={() => {
+                              setReceiveError(null);
+                              setReceiveTarget(item);
+                              setReceiveOpen(true);
+                            }}
+                          >
+                            <CheckIcon size={14} class="shrink-0" />
+                            <span>Reçu</span>
+                          </Button>
+                          <Button
                             variant="ghost"
                             size="sm"
                             aria-label={`Modifier «\u00A0${item.title}\u00A0»`}
@@ -926,6 +1003,213 @@ export function AdminPage() {
               </ul>
             </Show>
           </section>
+
+          <Show when={receivedItems().length > 0}>
+            <section aria-labelledby="received-wishes-heading">
+              <h2
+                id="received-wishes-heading"
+                class="flex items-baseline gap-2 m-0 mb-4 font-display text-heading font-semibold tracking-tight text-ink"
+              >
+                <span>Cadeaux reçus</span>
+                <span class="font-sans text-body font-medium text-ink-muted tabular-nums">
+                  ({receivedItems().length})
+                </span>
+              </h2>
+
+              <ul class="list-none m-0 p-0 bg-card rounded-md shadow-card overflow-hidden divide-y divide-line-subtle contrast-more:border contrast-more:border-line-strong forced-colors:border forced-colors:border-canvas-text">
+                <For each={receivedItems()}>
+                  {(item) => {
+                    const domain = () =>
+                      item.siteName || extractDomain(item.url);
+                    const claims = () => revealedClaimsByItem()[item.id] ?? [];
+                    const isGroup = () => claims().some((c) => c.mode === "group");
+                    const buyersLabel = () =>
+                      claims()
+                        .map((c) => c.guestName?.trim() || "un proche")
+                        .join(", ");
+                    const notes = () =>
+                      claims()
+                        .filter((c) => c.message?.trim())
+                        .map((c) => ({
+                          id: c.id,
+                          who: c.guestName?.trim() || "Un proche",
+                          text: c.message!.trim(),
+                        }));
+
+                    return (
+                      <li class="grid grid-admin-row sm:grid-admin-row-wide gap-4 items-start sm:items-center p-4 sm:px-5 sm:py-4.5 bg-card-reserved transition-colors duration-150 ease-atelier">
+                        <div
+                          class="size-15 rounded-sm bg-media overflow-hidden flex items-center justify-center shrink-0 outline-1 -outline-offset-1 outline-image-outline"
+                          aria-hidden="true"
+                        >
+                          <Show
+                            when={item.imageUrl}
+                            fallback={
+                              <span
+                                class="wish-placeholder"
+                                data-pattern={titlePattern(item.title)}
+                                style={{ "--hue": String(titleHue(item.title)) }}
+                              >
+                                <span class="wish-placeholder-ink font-display text-heading font-semibold">
+                                  {titleInitial(item.title)}
+                                </span>
+                              </span>
+                            }
+                          >
+                            {(src) => (
+                              <img
+                                src={src()}
+                                alt=""
+                                class="w-full h-full object-contain p-1 dark:brightness-90"
+                                referrerpolicy="no-referrer"
+                                loading="lazy"
+                                decoding="async"
+                              />
+                            )}
+                          </Show>
+                        </div>
+
+                        <div class="min-w-0 flex flex-col gap-1">
+                          <h3 class="m-0 font-display text-heading font-semibold tracking-tight leading-snug text-ink-secondary">
+                            <Show
+                              when={item.url}
+                              fallback={<span>{item.title}</span>}
+                            >
+                              {(href) => (
+                                <a
+                                  href={href()}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  class="group/link no-underline text-inherit rounded-xs transition-colors duration-150 ease-atelier hover:text-accent"
+                                >
+                                  <span>{item.title}</span>
+                                  <ExternalLinkIcon
+                                    size={13}
+                                    class="inline-block ms-1.5 align-text-top opacity-52 transition duration-150 ease-atelier group-hover/link:opacity-100 group-hover/link:translate-x-0.5 group-hover/link:-translate-y-0.5"
+                                  />
+                                  <span class="sr-only"> (nouvel onglet)</span>
+                                </a>
+                              )}
+                            </Show>
+                          </h3>
+
+                          <Show when={item.priceHint || domain()}>
+                            <div class="flex items-center flex-nowrap gap-2 min-w-0 text-sm text-ink-muted">
+                              <Show when={item.priceHint}>
+                                {(price) => (
+                                  <span class="text-sm font-semibold text-ink-secondary tabular-nums">
+                                    {price()}
+                                  </span>
+                                )}
+                              </Show>
+                              <Show when={item.priceHint && domain()}>
+                                <span class="shrink-0 opacity-45" aria-hidden="true">·</span>
+                              </Show>
+                              <Show when={domain()}>
+                                {(host) => (
+                                  <span class="flex-auto min-w-0 truncate text-sm text-ink-muted">
+                                    {host()}
+                                  </span>
+                                )}
+                              </Show>
+                            </div>
+                          </Show>
+
+                          <div class="mt-1 px-3 py-2 border-l-3 border-l-accent bg-claim-slip rounded-r-xs flex flex-col gap-1">
+                            <Show
+                              when={claims().length > 0}
+                              fallback={
+                                <p class="m-0 text-sm text-ink-muted">
+                                  Aucune réservation enregistrée sur la liste
+                                </p>
+                              }
+                            >
+                              <p class="m-0 text-sm text-ink-muted">
+                                {isGroup() ? "Offert à plusieurs par " : "Offert par "}
+                                <strong class="text-ink font-semibold">{buyersLabel()}</strong>
+                              </p>
+                              <Show when={notes().length > 0}>
+                                <div class="flex flex-col gap-1">
+                                  <For each={notes()}>
+                                    {(n) => (
+                                      <p class="m-0 text-sm text-ink-secondary leading-snug italic">
+                                        <span class="not-italic font-semibold text-ink">
+                                          {n.who}&nbsp;:
+                                        </span>{" "}
+                                        «&nbsp;{n.text}&nbsp;»
+                                      </p>
+                                    )}
+                                  </For>
+                                </div>
+                              </Show>
+                            </Show>
+                          </div>
+                        </div>
+
+                        <div class="col-span-full sm:col-span-1 flex items-center justify-end gap-1.5 pt-2.5 sm:pt-0 border-t sm:border-t-0 border-line-subtle">
+                          <Button
+                            variant="ghost-danger"
+                            size="sm"
+                            aria-label={`Supprimer «\u00A0${item.title}\u00A0»`}
+                            onClick={() => {
+                              setDeleteError(null);
+                              setDeleteTarget(item);
+                              setDeleteOpen(true);
+                            }}
+                          >
+                            <TrashIcon size={14} class="shrink-0" />
+                            <span>Supprimer</span>
+                          </Button>
+                        </div>
+                      </li>
+                    );
+                  }}
+                </For>
+              </ul>
+            </section>
+          </Show>
+
+          {/* Receive confirm dialog */}
+          <ModalDialog
+            open={receiveOpen()}
+            dismissible={!receiveBusy()}
+            title={"Marquer comme reçu\u00A0?"}
+            subtitle={receiveTarget()?.title}
+            size="sm"
+            onClose={() => setReceiveOpen(false)}
+          >
+            <Show when={receiveTarget()}>
+              <div class="flex flex-col gap-4">
+                <p class="m-0 text-body text-ink-secondary leading-normal">
+                  Cela te révélera qui te l'a offert et déplacera cette envie dans
+                  les cadeaux déjà offerts pour tes proches.
+                </p>
+
+                <Show when={receiveError()}>
+                  {(err) => <FormAlert>{err()}</FormAlert>}
+                </Show>
+
+                <div class="flex flex-col-reverse items-stretch sm:flex-row sm:items-center sm:justify-end gap-2 pt-2">
+                  <Button
+                    variant="secondary"
+                    autofocus
+                    disabled={receiveBusy()}
+                    onClick={() => setReceiveOpen(false)}
+                  >
+                    Annuler
+                  </Button>
+                  <Button
+                    variant="primary"
+                    disabled={receiveBusy()}
+                    aria-busy={receiveBusy() ? "true" : undefined}
+                    onClick={() => void handleConfirmReceive()}
+                  >
+                    {receiveBusy() ? "Un instant…" : "Marquer comme reçu"}
+                  </Button>
+                </div>
+              </div>
+            </Show>
+          </ModalDialog>
 
           {/* Edit dialog */}
           <ModalDialog
